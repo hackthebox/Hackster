@@ -1,7 +1,9 @@
 from discord import Bot, Member, Role
+from fastapi import HTTPException
 
 from typing import Literal
 
+from src.database.models.dynamic_role import RoleCategory
 from src.webhooks.handlers.base import BaseHandler
 from src.webhooks.types import WebhookBody, WebhookEvent
 
@@ -123,22 +125,24 @@ class MPHandler(BaseHandler):
         discord_id, account_id = self.validate_common_properties(body)
         rank = self.validate_property(self.get_property_or_trait(body, "rank"), "rank")
 
+        name = str(rank).strip()
+        ranks = RoleCategory.RANK.value
+        # Only rank roles: the swap below is limited to the rank group, so a role from
+        # any other category (e.g. a position "1"/"10") could never be granted here.
+        rank_id = bot.role_manager.get_role_id(ranks, name)
+        if not rank_id:
+            # 4xx, not 500: the sender must not retry an event that can never succeed
+            # (e.g. "Deleted", "Moderator" or "Admin", which carry no rank role).
+            self.logger.warning(
+                "No role configured for rank '%s'",
+                name,
+                extra={"account_id": account_id, "discord_id": discord_id},
+            )
+            raise HTTPException(status_code=422, detail=f"Unknown rank: {name}")
+
         member = await self.get_guild_member(discord_id, bot)
 
-        rank_id = bot.role_manager.get_post_or_rank(rank)
-        if not rank_id:
-            err = ValueError(f"Cannot find role for '{rank}'")
-            self.logger.error(
-                err,
-                extra={
-                    "account_id": account_id,
-                    "discord_id": discord_id,
-                    "rank": rank,
-                },
-            )
-            raise err
-
-        role_group = bot.role_manager.get_group_ids("rank")
+        role_group = bot.role_manager.get_group_ids(ranks)
         changes_made = await self.swap_role_in_group(member, rank_id, role_group, bot)
 
         if not changes_made:
