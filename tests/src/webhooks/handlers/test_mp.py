@@ -1,6 +1,15 @@
-import pytest
-from unittest.mock import AsyncMock, MagicMock
+import hashlib
+import hmac
+import json
 
+import pytest
+from fastapi import HTTPException
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from src.core import settings
+from src.database.models.dynamic_role import DynamicRole, RoleCategory
+from src.services.role_manager import RoleManager
+from src.webhooks import server
 from src.webhooks.handlers.mp import MPHandler
 from src.webhooks.types import WebhookBody, Platform, WebhookEvent
 from tests import helpers
@@ -184,8 +193,9 @@ class TestMPHandler:
         handler.validate_property = MagicMock(return_value=rank)
         handler.get_guild_member = AsyncMock(return_value=mock_member)
 
+        lookups = []
         bot.role_manager = _make_role_manager(
-            get_post_or_rank=lambda what: 555,
+            get_role_id=lambda category, key: lookups.append((category, key)) or 555,
             get_group_ids=lambda cat: [555, 666, 777],
         )
         mock_guild = helpers.MockGuild(id=1)
@@ -195,35 +205,95 @@ class TestMPHandler:
         result = await handler._handle_rank_up(body, bot)
         mock_member.add_roles.assert_awaited_with(mock_role, atomic=True)
         assert result == handler.success()
+        assert lookups == [("rank", rank)]
 
     @pytest.mark.asyncio
-    async def test_handle_rank_up_invalid_role(self, bot):
+    @pytest.mark.parametrize("rank", ["Deleted", "Moderator", "Admin", "Nonexistent"])
+    async def test_handle_rank_up_unknown_rank_returns_422(self, bot, rank):
         handler = MPHandler()
         discord_id = 123456789
         account_id = 987654321
-        rank = "Nonexistent"
-        mock_member = helpers.MockMember(id=discord_id)
-        mock_member.roles = []
-        mock_member.add_roles = AsyncMock()
-        mock_member.remove_roles = AsyncMock()
-        body = WebhookBody(
-            platform=Platform.MAIN,
-            event=WebhookEvent.RANK_UP,
-            properties={
-                "discord_id": discord_id,
-                "account_id": account_id,
-                "rank": rank,
-            },
-            traits={},
+        body = _rank_up_body(rank, discord_id=discord_id, account_id=account_id)
+        handler.get_guild_member = AsyncMock()
+        bot.role_manager = _make_role_manager(
+            get_role_id=lambda category, key: None,
+            get_group_ids=lambda cat: [555, 666, 777],
         )
-        handler.validate_common_properties = MagicMock(return_value=(discord_id, account_id))
-        handler.validate_property = MagicMock(return_value=rank)
-        handler.get_guild_member = AsyncMock(return_value=mock_member)
 
-        bot.role_manager = _make_role_manager(get_post_or_rank=lambda what: None)
-        mock_guild = helpers.MockGuild(id=1)
-        mock_guild.get_role.return_value = None
-        bot.guilds = [mock_guild]
-
-        with pytest.raises(ValueError, match="Cannot find role for"):
+        with patch.object(handler.logger, "warning") as warning, pytest.raises(HTTPException) as exc_info:
             await handler._handle_rank_up(body, bot)
+
+        assert exc_info.value.status_code == 422
+        assert exc_info.value.detail == f"Unknown rank: {rank}"
+        warning.assert_called_once()
+        assert rank in warning.call_args.args
+        assert warning.call_args.kwargs["extra"] == {"account_id": account_id, "discord_id": discord_id}
+        handler.get_guild_member.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("rank", ["1", "10", "vip", "Box Creator"])
+    async def test_handle_rank_up_ignores_roles_outside_the_rank_category(self, bot, rank):
+        """Keys of other categories resolve through get_post_or_rank, but are not in the rank group."""
+        handler = MPHandler()
+        body = _rank_up_body(rank)
+        handler.get_guild_member = AsyncMock()
+        bot.role_manager = _real_role_manager()
+        assert bot.role_manager.get_post_or_rank(rank) is not None
+
+        with pytest.raises(HTTPException) as exc_info:
+            await handler._handle_rank_up(body, bot)
+
+        assert exc_info.value.status_code == 422
+        handler.get_guild_member.assert_not_awaited()
+
+
+def _rank_up_body(rank: str, discord_id: int = 123456789, account_id: int = 987654321) -> WebhookBody:
+    return WebhookBody(
+        platform=Platform.MAIN,
+        event=WebhookEvent.RANK_UP,
+        properties={"discord_id": discord_id, "account_id": account_id, "rank": rank},
+        traits={},
+    )
+
+
+def _real_role_manager() -> RoleManager:
+    """A RoleManager holding one role in each category get_post_or_rank searches."""
+    rm = RoleManager()
+    rm._roles = {}
+    for category, key, role_id in [
+        (RoleCategory.RANK, "Hacker", 555),
+        (RoleCategory.POSITION, "1", 111),
+        (RoleCategory.POSITION, "10", 110),
+        (RoleCategory.SUBSCRIPTION_LABS, "vip", 222),
+        (RoleCategory.CREATOR, "Box Creator", 333),
+    ]:
+        role = DynamicRole()
+        role.key, role.discord_role_id, role.category, role.display_name = key, role_id, category, key
+        rm._roles.setdefault(category.value, {})[key] = role
+    return rm
+
+
+@pytest.mark.asyncio
+async def test_rank_up_webhook_with_unknown_rank_is_422_not_unhandled(monkeypatch):
+    """The server passes the 422 through instead of logging an unhandled exception and returning 500."""
+    raw = json.dumps(
+        {
+            "platform": "mp",
+            "event": "RankUp",
+            "properties": {"discord_id": 123456789, "account_id": 987654321, "rank": "Deleted"},
+        }
+    ).encode()
+    request = MagicMock()
+    request.body = AsyncMock(return_value=raw)
+    request.headers = {"X-Signature": hmac.new(settings.WEBHOOK_TOKEN.encode(), raw, hashlib.sha1).hexdigest()}
+    fake_bot = MagicMock()
+    fake_bot.role_manager = _real_role_manager()
+    fake_bot.fetch_guild = AsyncMock()
+    monkeypatch.setattr(server, "bot", fake_bot)
+
+    with patch.object(server.logger, "error") as error, pytest.raises(HTTPException) as exc_info:
+        await server.webhook_handler(request)
+
+    assert exc_info.value.status_code == 422
+    error.assert_not_called()
+    fake_bot.fetch_guild.assert_not_awaited()
