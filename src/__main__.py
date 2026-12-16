@@ -10,7 +10,7 @@ from src.webhooks.server import serve
 logger = logging.getLogger(__name__)
 
 # Load dynamic roles from DB BEFORE starting servers (eliminates race condition).
-role_manager = RoleManager(fallback_roles=settings.roles)
+role_manager = RoleManager()
 asyncio.get_event_loop().run_until_complete(role_manager.load())
 bot.role_manager = role_manager
 

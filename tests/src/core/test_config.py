@@ -33,7 +33,6 @@ class TestConfig(unittest.TestCase):
             "roles": {
                 "VERIFIED": 1333333333333333337,
                 "COMMUNITY_MANAGER": 7839345151011276950,
-                "COMMUNITY_TEAM": 845823057817153850,
                 "ADMINISTRATOR": 7839345141011276950,
                 "SR_MODERATOR": 7629466271011276950,
                 "MODERATOR": 7629466261011276950,
@@ -41,7 +40,6 @@ class TestConfig(unittest.TestCase):
                 "HTB_STAFF": 7629466201011276950,
                 "HTB_SUPPORT": 6455184211011276950,
                 "MUTED": 7419955651011276950,
-                "ACADEMY_USER": 8087599101014249251,
             },
             "HTB_API_KEY": "test",
             "guild_ids": [6455184161011276950],
@@ -92,13 +90,29 @@ class TestConfig(unittest.TestCase):
         self.assertNotIn("ALL_CREATORS", settings.role_groups)
         self.assertNotIn("ALL_POSITIONS", settings.role_groups)
 
-    def test_dynamic_roles_are_optional(self):
-        """Test that dynamic role fields default to None when env vars are missing."""
-        # These should be Optional[int] = None if not in env
-        # In test env they may still be set via .test.env, so just check the field exists
-        self.assertTrue(hasattr(settings.roles, "OMNISCIENT"))
-        self.assertTrue(hasattr(settings.roles, "VIP"))
-        self.assertTrue(hasattr(settings.roles, "BOX_CREATOR"))
+    def test_dynamic_role_env_vars_are_ignored(self):
+        """Test that dynamic role IDs are not read from the env, only from the database."""
+        # .test.env still sets these for scripts/seed_dynamic_roles.py.
+        self.assertFalse(hasattr(settings.roles, "OMNISCIENT"))
+        self.assertFalse(hasattr(settings.roles, "VIP"))
+        self.assertFalse(hasattr(settings.roles, "BOX_CREATOR"))
+
+    def test_removed_settings_are_ignored(self):
+        """Test that env values for removed settings do not stop settings from loading."""
+        config = self.minimal_settings(
+            LOG_LEVEL="DEBUG",
+            HTB_API_SECRET="secret",
+            START_WEBHOOK_SERVER=True,
+            roles={
+                **self.minimal_settings().roles.model_dump(),
+                "COMMUNITY_TEAM": 845823057817153850,
+                "ACADEMY_USER": 8087599101014249251,
+            },
+        )
+        for name in ("LOG_LEVEL", "HTB_API_SECRET", "START_WEBHOOK_SERVER"):
+            self.assertFalse(hasattr(config, name), name)
+        self.assertFalse(hasattr(config.roles, "COMMUNITY_TEAM"))
+        self.assertFalse(hasattr(config.roles, "ACADEMY_USER"))
 
     def test_season_id_loads_from_nested_env_config(self):
         """Test that SEASON_ID is loaded under the new nested env contract."""

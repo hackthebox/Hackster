@@ -20,49 +20,14 @@ _POST_OR_RANK_SEARCH_ORDER = [
     RoleCategory.CREATOR,
 ]
 
-# Mapping from env var field names to (category, key) for dual-read fallback.
-# Only used during transition period; will be removed in follow-up PR.
-_ENV_FALLBACK_MAP: dict[str, tuple[RoleCategory, str]] = {
-    "OMNISCIENT": (RoleCategory.RANK, "Omniscient"),
-    "GURU": (RoleCategory.RANK, "Guru"),
-    "ELITE_HACKER": (RoleCategory.RANK, "Elite Hacker"),
-    "PRO_HACKER": (RoleCategory.RANK, "Pro Hacker"),
-    "HACKER": (RoleCategory.RANK, "Hacker"),
-    "SCRIPT_KIDDIE": (RoleCategory.RANK, "Script Kiddie"),
-    "NOOB": (RoleCategory.RANK, "Noob"),
-    "VIP": (RoleCategory.SUBSCRIPTION_LABS, "vip"),
-    "VIP_PLUS": (RoleCategory.SUBSCRIPTION_LABS, "dedivip"),
-    "SILVER_ANNUAL": (RoleCategory.SUBSCRIPTION_ACADEMY, "Silver Annual"),
-    "GOLD_ANNUAL": (RoleCategory.SUBSCRIPTION_ACADEMY, "Gold Annual"),
-    "BOX_CREATOR": (RoleCategory.CREATOR, "Box Creator"),
-    "CHALLENGE_CREATOR": (RoleCategory.CREATOR, "Challenge Creator"),
-    "SHERLOCK_CREATOR": (RoleCategory.CREATOR, "Sherlock Creator"),
-    "RANK_ONE": (RoleCategory.POSITION, "1"),
-    "RANK_TEN": (RoleCategory.POSITION, "10"),
-    "SEASON_HOLO": (RoleCategory.SEASON, "Holo"),
-    "SEASON_PLATINUM": (RoleCategory.SEASON, "Platinum"),
-    "SEASON_RUBY": (RoleCategory.SEASON, "Ruby"),
-    "SEASON_SILVER": (RoleCategory.SEASON, "Silver"),
-    "SEASON_BRONZE": (RoleCategory.SEASON, "Bronze"),
-    "ACADEMY_CWES": (RoleCategory.ACADEMY_CERT, "CWES"),
-    "ACADEMY_CPTS": (RoleCategory.ACADEMY_CERT, "CPTS"),
-    "ACADEMY_CDSA": (RoleCategory.ACADEMY_CERT, "CDSA"),
-    "ACADEMY_CWEE": (RoleCategory.ACADEMY_CERT, "CWEE"),
-    "ACADEMY_CAPE": (RoleCategory.ACADEMY_CERT, "CAPE"),
-    "ACADEMY_CJCA": (RoleCategory.ACADEMY_CERT, "CJCA"),
-    "ACADEMY_CWPE": (RoleCategory.ACADEMY_CERT, "CWPE"),
-    "ACADEMY_COAE": (RoleCategory.ACADEMY_CERT, "COAE"),
-}
-
 
 class RoleManager:
     """Manages dynamic Discord roles backed by the database with an in-memory cache."""
 
-    def __init__(self, fallback_roles=None):
+    def __init__(self):
         self._roles: dict[str, dict[str, DynamicRole]] = {}
         self._cert_by_integer_id: dict[int, DynamicRole] = {}
         self._cert_by_full_name: dict[str, DynamicRole] = {}
-        self._fallback_roles = fallback_roles
         self._loaded = False
 
     async def load(self) -> None:
@@ -92,10 +57,6 @@ class RoleManager:
                     if role.cert_full_name:
                         new_cert_by_name[role.cert_full_name] = role
 
-            # Apply env var fallbacks for any missing roles (transition period)
-            if self._fallback_roles:
-                self._apply_fallbacks(new_roles)
-
             self._roles = new_roles
             self._cert_by_integer_id = new_cert_by_id
             self._cert_by_full_name = new_cert_by_name
@@ -110,29 +71,6 @@ class RoleManager:
             else:
                 logger.error("Failed to load dynamic roles from DB on first attempt", exc_info=True)
                 raise
-
-    def _apply_fallbacks(self, roles: dict[str, dict[str, DynamicRole]]) -> None:
-        """Fill in missing roles from env var fallback values (transition period only)."""
-        for field_name, (category, key) in _ENV_FALLBACK_MAP.items():
-            cat = category.value
-            if cat in roles and key in roles[cat]:
-                continue
-
-            value = getattr(self._fallback_roles, field_name, None)
-            if value is None:
-                continue
-
-            if cat not in roles:
-                roles[cat] = {}
-
-            # Create a lightweight stand-in (not persisted to DB)
-            fallback = DynamicRole()
-            fallback.key = key
-            fallback.discord_role_id = value
-            fallback.category = category
-            fallback.display_name = key
-            roles[cat][key] = fallback
-            logger.debug(f"Using env var fallback for dynamic role: {category.value}/{key}")
 
     async def reload(self) -> None:
         """Reload roles from DB. Alias for load(), used after CRUD operations."""
