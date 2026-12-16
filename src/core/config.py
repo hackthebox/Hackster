@@ -102,17 +102,16 @@ class ChannelsSettings(BaseModel):
 
 
 class RolesSettings(BaseModel):
-    """Role settings.
+    """Core role settings.
 
-    Core roles (required): used in decorators at import time for permission checks.
-    Dynamic roles (optional): managed via DB, kept here as fallback during transition.
+    These roles are used in decorators at import time for permission checks, so they
+    stay in the environment. Every other role ID lives in the dynamic_role table.
     """
 
     model_config = ConfigDict(extra="ignore")
 
     VERIFIED: int
     COMMUNITY_MANAGER: int
-    COMMUNITY_TEAM: int
     ADMINISTRATOR: int
     SR_MODERATOR: int
     MODERATOR: int
@@ -120,48 +119,10 @@ class RolesSettings(BaseModel):
     HTB_STAFF: int
     HTB_SUPPORT: int
     MUTED: int
-    ACADEMY_USER: int
-
-    OMNISCIENT: int | None = None
-    GURU: int | None = None
-    ELITE_HACKER: int | None = None
-    PRO_HACKER: int | None = None
-    HACKER: int | None = None
-    SCRIPT_KIDDIE: int | None = None
-    NOOB: int | None = None
-    VIP: int | None = None
-    VIP_PLUS: int | None = None
-    SILVER_ANNUAL: int | None = None
-    GOLD_ANNUAL: int | None = None
-    CHALLENGE_CREATOR: int | None = None
-    BOX_CREATOR: int | None = None
-    SHERLOCK_CREATOR: int | None = None
-    RANK_ONE: int | None = None
-    RANK_TEN: int | None = None
-    SEASON_HOLO: int | None = None
-    SEASON_PLATINUM: int | None = None
-    SEASON_RUBY: int | None = None
-    SEASON_SILVER: int | None = None
-    SEASON_BRONZE: int | None = None
-    ACADEMY_CWES: int | None = None
-    ACADEMY_CPTS: int | None = None
-    ACADEMY_CDSA: int | None = None
-    ACADEMY_CWEE: int | None = None
-    ACADEMY_CAPE: int | None = None
-    ACADEMY_CJCA: int | None = None
-    ACADEMY_CWPE: int | None = None
-    ACADEMY_COAE: int | None = None
-    UNICTF2022: int | None = None
-    BIZCTF2022: int | None = None
-    NOAH_GANG: int | None = None
-    BUDDY_GANG: int | None = None
-    RED_TEAM: int | None = None
-    BLUE_TEAM: int | None = None
 
     @field_validator(
         "VERIFIED",
         "COMMUNITY_MANAGER",
-        "COMMUNITY_TEAM",
         "ADMINISTRATOR",
         "SR_MODERATOR",
         "MODERATOR",
@@ -169,7 +130,6 @@ class RolesSettings(BaseModel):
         "HTB_STAFF",
         "HTB_SUPPORT",
         "MUTED",
-        "ACADEMY_USER",
         mode="before",
     )
     @classmethod
@@ -200,13 +160,10 @@ class Global(BaseSettings):
     dev_guild_ids: list[int] = Field(default_factory=list)
 
     SENTRY_DSN: str | None = None
-    LOG_LEVEL: str | int = "INFO"
     DEBUG: bool = False
 
     HTB_URL: str = "https://labs.hackthebox.com"
-    HTB_API_SECRET: str | None = None
 
-    START_WEBHOOK_SERVER: bool = False
     WEBHOOK_PORT: int = 1337
     WEBHOOK_TOKEN: str = ""
 
